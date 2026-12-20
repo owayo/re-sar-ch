@@ -45,7 +45,11 @@ Linux で採取した `sa` ファイルを、手元の PC で調べるための�
 
 ## 動作環境
 
+配布対象は macOS (Apple Silicon)、Linux (x86_64, ARM64)、Windows (x64) です。
+
 Linux 上の sysstat で採取した `sa` ファイルを用意してください。reSARch は保存済みのファイルを解析します。新しく採取する場合は、Linux 上の sysstat か同梱の[採取スクリプト](docs/development.ja.md#実際の-sa-ファイルを採取する)を使います。TUI には対話端末が必要です。
+
+ビルドとテストの手順は[開発ガイド](docs/development.ja.md)にあります。
 
 ## インストール
 
@@ -72,16 +76,16 @@ cargo install --git https://github.com/owayo/re-sar-ch --bin resarch --locked
 
 ### GitHub Releases から
 
-[Releases](https://github.com/owayo/re-sar-ch/releases/latest) から自分の環境のアーカイブを取得して展開し、`resarch` を `PATH` の通った場所に置きます。各リリースには、取得したファイルを確かめるための `SHA256SUMS-<版>.txt` も添付しています。
+[Releases](https://github.com/owayo/re-sar-ch/releases/latest) から自分の環境のアーカイブを取得して展開し、`resarch` を `PATH` の通った場所に置きます。各リリースには、取得したファイルを確かめるための `SHA256SUMS-<バージョン>.txt` も添付しています。
 
 | プラットフォーム | ファイル |
 |---|---|
-| Linux (x86_64, GNU) | `resarch-<版>-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux (x86_64, musl) | `resarch-<版>-x86_64-unknown-linux-musl.tar.gz` |
-| Linux (ARM64, GNU) | `resarch-<版>-aarch64-unknown-linux-gnu.tar.gz` |
-| Linux (ARM64, musl) | `resarch-<版>-aarch64-unknown-linux-musl.tar.gz` |
-| macOS (Apple Silicon) | `resarch-<版>-aarch64-apple-darwin.tar.gz` |
-| Windows (x86_64) | `resarch-<版>-x86_64-pc-windows-msvc.zip` |
+| Linux (x86_64, GNU) | `resarch-<バージョン>-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux (x86_64, musl) | `resarch-<バージョン>-x86_64-unknown-linux-musl.tar.gz` |
+| Linux (ARM64, GNU) | `resarch-<バージョン>-aarch64-unknown-linux-gnu.tar.gz` |
+| Linux (ARM64, musl) | `resarch-<バージョン>-aarch64-unknown-linux-musl.tar.gz` |
+| macOS (Apple Silicon) | `resarch-<バージョン>-aarch64-apple-darwin.tar.gz` |
+| Windows (x86_64) | `resarch-<バージョン>-x86_64-pc-windows-msvc.zip` |
 
 macOS でブラウザから取得した場合は、実行の前に隔離属性を外します: `xattr -d com.apple.quarantine resarch`。
 
@@ -242,36 +246,7 @@ resarch skill-install codex     # ~/.codex/skills/resarch/SKILL.md
 
 マスクしている 4 件で伏せているのは、`A_DISK` のデバイス名の列だけです。本家はこの名前を、読んだホストの `/dev` / `/sys` で解決するためです。このほか、sysstat 公式リリース 181 版、ディストリビューションのパッケージ 5 種類、CentOS の RPM 11 リリースで `sa` ファイルを採取しました。どれも末尾まで読み切れることを確かめています。詳細と各表記の意味は [docs/verification.ja.md](docs/verification.ja.md) を参照してください。
 
-## 開発
-
-<!-- standard:dev:start -->
-[mise](https://mise.jdx.dev/) が必要です。ツールの版は `mise.toml` で固定しています。
-
-```bash
-make setup   # ツールチェーン (mise) と依存を取得する
-make ci      # CI と同じ検査 (書き換えない)
-```
-
-| コマンド | 説明 |
-|---|---|
-| `make setup` | ツールチェーン (mise) と依存を取得する |
-| `make build` | デバッグ版をビルドする |
-| `make release` | リリース版をビルドする |
-| `make run` | デバッグ版を実行する (引数は ARGS="...") |
-| `make test` | テストを実行する |
-| `make lint` | clippy を警告ゼロで通す |
-| `make fmt` | コードを整形する (書き換える) |
-| `make fmt-check` | 整形済みかを確かめる (書き換えない) |
-| `make check` | 整形と静的検査 (書き換えない) |
-| `make ci` | CI と同じ検査 (書き換えない) |
-| `make install` | リリース版を INSTALL_PATH (既定 /usr/local/bin) に入れる |
-| `make uninstall` | INSTALL_PATH から取り除く |
-| `make clean` | ビルド成果物を消す |
-
-`make` でターゲットの一覧を表示します。リリースは GitHub Actions で行います (**Actions → Release → Run workflow**)。
-<!-- standard:dev:end -->
-
-mise を使わない場合は `SYSTEM_TOOLS=1` を付けると PATH 上のツールを使います。その場合、版が CI と一致するとは限りません。本家のデータを使う適合テスト、読み書きの境界テスト、保存済み `sar` テキストとの照合、採取とリリースの手順は [docs/development.ja.md](docs/development.ja.md) にあります。
+## 不具合の報告
 
 変更履歴は [CHANGELOG.md](CHANGELOG.md) を参照してください。不具合は [GitHub Issues](https://github.com/owayo/re-sar-ch/issues) へ、`resarch --version` の結果、実行コマンド、エラー内容を添えて報告してください。
 

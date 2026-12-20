@@ -185,7 +185,7 @@ python3 tools/sar-matrix/update-upstream.py
 
 共通のcompilerイメージはdigest固定のDebian 12とCコンパイラを含み、初回だけ構築する。
 各版はこのイメージでコンパイルし、実行に必要なsar/sadc/sadfだけをDebian runtimeへ移した
-`resarch-sysstat-<版>:<ビルド入力のハッシュ>` を作り、
+`resarch-sysstat-<バージョン>:<ビルド入力のハッシュ>` を作り、
 固定hostnameの使い捨てコンテナで採取する。版ごとにaptを実行しない。
 ソースのcommit/SHA-256、ビルドスクリプト、compilerイメージが変わるとイメージ名も変わる。
 これらは当時のOS・カーネルを再現するイメージではなく、公式sysstatの各版を現在のLinuxで実行する検証環境である。

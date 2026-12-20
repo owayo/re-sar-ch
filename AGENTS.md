@@ -201,3 +201,7 @@ make bench                 # benches/decode.rs (criterion)
 - 時刻フィルタ範囲外のレコードは `record_header` だけ読んで本体をスキップする
 - レイアウト解釈は `DecodePlan` として事前解決し、ホットパスから追い出す
 - 出力はストリーミング。`stdout` は `BufWriter` で包み、ロックは 1 回だけ取る
+
+## 開発文書
+
+ビルドとテストの手順を変えたら[開発ガイド](docs/development.ja.md)も更新する。重要な設計判断は理由と見送った案を添えて `docs/adr/` に連番で記録し、`docs/adr/README.md` に番号、題名、状態、本文へのリンクを追加する。

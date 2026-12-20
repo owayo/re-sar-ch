@@ -45,7 +45,11 @@ Inspect `sa` files collected on Linux from your own PC, without installing `sar`
 
 ## Requirements
 
+Release binaries are available for macOS (Apple Silicon), Linux (x86_64, ARM64), and Windows (x64).
+
 Supply an `sa` file collected by sysstat on Linux. reSARch analyses saved files; to collect new data, use sysstat on Linux or the bundled [collection scripts](docs/development.md#collecting-real-sa-files). The TUI requires an interactive terminal.
+
+See the [development guide](docs/development.md) for build and test instructions.
 
 ## Installation
 
@@ -242,36 +246,7 @@ Every expected-output file that `sysstat` keeps in its own test suite is compare
 
 The four masked cases mask only the `A_DISK` device-name column, which upstream resolves through the reading host's `/dev` and `/sys`. `sa` files collected with 181 official sysstat releases, five distribution packages and eleven CentOS RPM releases are also read through to the end of the file. Details and the meaning of each status: [docs/verification.md](docs/verification.md).
 
-## Development
-
-<!-- standard:dev:start -->
-Requires [mise](https://mise.jdx.dev/). Tool versions are pinned in `mise.toml`.
-
-```bash
-make setup   # Install the toolchain (mise) and dependencies
-make ci      # Run the same checks as CI (no changes)
-```
-
-| Command | Description |
-|---|---|
-| `make setup` | Install the toolchain (mise) and dependencies |
-| `make build` | Build a debug binary |
-| `make release` | Build a release binary |
-| `make run` | Run the debug binary (arguments via ARGS="...") |
-| `make test` | Run the tests |
-| `make lint` | Run clippy with warnings as errors |
-| `make fmt` | Format the code (rewrites files) |
-| `make fmt-check` | Check the formatting (no changes) |
-| `make check` | Run fmt-check and lint (no changes) |
-| `make ci` | Run the same checks as CI (no changes) |
-| `make install` | Install the release binary to INSTALL_PATH (default /usr/local/bin) |
-| `make uninstall` | Remove the binary from INSTALL_PATH |
-| `make clean` | Remove build artifacts |
-
-Run `make` to list every target. Releases are published from GitHub Actions (**Actions → Release → Run workflow**).
-<!-- standard:dev:end -->
-
-Without mise, add `SYSTEM_TOOLS=1` to use the tools on your PATH; their versions may then differ from CI. The conformance tests against upstream sysstat data, byte-reader and writer boundary tests, comparisons with saved `sar` text, collection scripts and release procedure are in [docs/development.md](docs/development.md).
+## Feedback
 
 See [CHANGELOG.md](CHANGELOG.md) for release notes. Report bugs through [GitHub Issues](https://github.com/owayo/re-sar-ch/issues), including `resarch --version`, the command you ran, and the error message.
 

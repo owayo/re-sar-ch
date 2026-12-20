@@ -123,7 +123,7 @@ pub struct SadfExtra {
     /// `-T` のタイムゾーン欄に出す名前 (本家の `tzset(); tzname[0]`)。
     ///
     /// **CLI 層が解決して渡す。** 出力層で `TZ` を読むと、同じ入力・同じ設定でも
-    /// 出力が環境で変わる隠れた依存になる (`CLAUDE.md`「環境変数を読むのは CLI 層だけ」)。
+    /// 出力が環境で変わる隠れた依存になる (`AGENTS.md`「環境変数を読むのは CLI 層だけ」)。
     /// `None` のときは実行環境の UTC オフセット表記 (`+09:00`) で代用する
     /// ([`FileInfo::from_file_with`])。
     pub local_tz: Option<String>,

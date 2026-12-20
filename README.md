@@ -64,7 +64,7 @@ winget install owayo.reSARch
 
 ### Cargo
 
-Requires Rust 1.98 or later.
+Requires Rust 1.99 or later.
 
 ```bash
 cargo install --git https://github.com/owayo/re-sar-ch --bin resarch --locked
@@ -72,16 +72,16 @@ cargo install --git https://github.com/owayo/re-sar-ch --bin resarch --locked
 
 ### From GitHub Releases
 
-Download the archive for your platform from [Releases](https://github.com/owayo/re-sar-ch/releases/latest), extract it, and put `resarch` on your `PATH`. Each release also includes `SHA256SUMS` for checking the downloads.
+Download the archive for your platform from [Releases](https://github.com/owayo/re-sar-ch/releases/latest), extract it, and put `resarch` on your `PATH`. Each release also includes `SHA256SUMS-<version>.txt` for checking the downloads.
 
 | Platform | Archive |
 |---|---|
-| Linux (x86_64) | `resarch-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux (x86_64, musl) | `resarch-x86_64-unknown-linux-musl.tar.gz` |
-| Linux (ARM64) | `resarch-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS (Intel) | `resarch-x86_64-apple-darwin.tar.gz` |
-| macOS (Apple Silicon) | `resarch-aarch64-apple-darwin.tar.gz` |
-| Windows (x86_64) | `resarch-x86_64-pc-windows-msvc.zip` |
+| Linux (x86_64, GNU) | `resarch-<version>-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux (x86_64, musl) | `resarch-<version>-x86_64-unknown-linux-musl.tar.gz` |
+| Linux (ARM64, GNU) | `resarch-<version>-aarch64-unknown-linux-gnu.tar.gz` |
+| Linux (ARM64, musl) | `resarch-<version>-aarch64-unknown-linux-musl.tar.gz` |
+| macOS (Apple Silicon) | `resarch-<version>-aarch64-apple-darwin.tar.gz` |
+| Windows (x86_64) | `resarch-<version>-x86_64-pc-windows-msvc.zip` |
 
 On macOS, if you downloaded the archive with a browser, remove the quarantine attribute before running it: `xattr -d com.apple.quarantine resarch`.
 

@@ -64,7 +64,7 @@ winget install owayo.reSARch
 
 ### Cargo
 
-Rust 1.98 以上が必要です。
+Rust 1.99 以上が必要です。
 
 ```bash
 cargo install --git https://github.com/owayo/re-sar-ch --bin resarch --locked
@@ -72,16 +72,16 @@ cargo install --git https://github.com/owayo/re-sar-ch --bin resarch --locked
 
 ### GitHub Releases から
 
-[Releases](https://github.com/owayo/re-sar-ch/releases/latest) から自分の環境のアーカイブを取得して展開し、`resarch` を `PATH` の通った場所に置きます。各リリースには、取得したファイルを確かめるための `SHA256SUMS` も添付しています。
+[Releases](https://github.com/owayo/re-sar-ch/releases/latest) から自分の環境のアーカイブを取得して展開し、`resarch` を `PATH` の通った場所に置きます。各リリースには、取得したファイルを確かめるための `SHA256SUMS-<版>.txt` も添付しています。
 
 | プラットフォーム | ファイル |
 |---|---|
-| Linux (x86_64) | `resarch-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux (x86_64, musl) | `resarch-x86_64-unknown-linux-musl.tar.gz` |
-| Linux (ARM64) | `resarch-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS (Intel) | `resarch-x86_64-apple-darwin.tar.gz` |
-| macOS (Apple Silicon) | `resarch-aarch64-apple-darwin.tar.gz` |
-| Windows (x86_64) | `resarch-x86_64-pc-windows-msvc.zip` |
+| Linux (x86_64, GNU) | `resarch-<版>-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux (x86_64, musl) | `resarch-<版>-x86_64-unknown-linux-musl.tar.gz` |
+| Linux (ARM64, GNU) | `resarch-<版>-aarch64-unknown-linux-gnu.tar.gz` |
+| Linux (ARM64, musl) | `resarch-<版>-aarch64-unknown-linux-musl.tar.gz` |
+| macOS (Apple Silicon) | `resarch-<版>-aarch64-apple-darwin.tar.gz` |
+| Windows (x86_64) | `resarch-<版>-x86_64-pc-windows-msvc.zip` |
 
 macOS でブラウザから取得した場合は、実行の前に隔離属性を外します: `xattr -d com.apple.quarantine resarch`。
 

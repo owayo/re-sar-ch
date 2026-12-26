@@ -164,6 +164,8 @@ resarch compare --host app1=app1/sa01 --host app2=app2/sa01
 
 日内の範囲はファイル内の各日に適用し、窓へ入り直す最初のサンプルを差分の基準にします。夏時間で同じ時刻の窓が繰り返される場合も同じです。`summarize` / `compare` の形式は `--format table` / `json` / `ndjson` です。`show` の互換形式では `--timezone` / `--utc` を外してください。`sar` はローカル時刻、`sadf-*` は UTC で表示と絞り込みを行います。
 
+`compare` はホストごとにサンプル数が最も多い起動区間を選び、重なる期間を 1 分ごとに比較します。上限は 100 万区間です。[期間の絞り方と CPU 数の読み方](docs/usage.ja.md#ホスト間の比較)を参照してください。
+
 ### 異変の当たりを付ける
 
 ```bash

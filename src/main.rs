@@ -66,6 +66,9 @@ const DEFAULT_SA_DIR: &str = "/var/log/sa";
 
 /// ホスト比較の既定の区間長 (秒)。
 const COMPARE_STEP_SECS: u64 = 60;
+/// 観測が無い分も出力するため、時刻の飛びだけで巨大な配列を確保させない。
+/// 1 系列で約 694 日分の分単位の区間を扱える。
+const MAX_COMPARE_BUCKETS: u64 = 1_000_000;
 
 fn main() -> ExitCode {
     let invocation = match cli::dispatch_from_env() {
@@ -1299,7 +1302,7 @@ fn selection_includes(selection: &Selection, id: ActivityId) -> bool {
 /// `show` に渡されたファイルを決定的な順序へ並べる。
 ///
 /// 1 ファイルなら並べ替える必要が無いのでヘッダを二度読まない。
-/// 複数ファイルでは [`multi::outline_files`] でヘッダだけを読み、
+/// 複数ファイルでは [`multi::outline_paths`] でヘッダだけを読み、
 /// 同一ホストかどうかを `stderr` へ報告する。
 fn ordered_show_paths(
     files: &[PathBuf],
@@ -1318,17 +1321,17 @@ fn ordered_show_paths(
         },
         ..Default::default()
     };
-    let (mut outlines, skipped) = multi::outline_files(files, &mopts)?;
+    let (mut outlines, skipped) = multi::outline_paths(files, &mopts)?;
     for s in &skipped {
         eprintln!("resarch: {}: 読めないので飛ばした ({})", s.path, s.reason);
     }
-    outlines.sort_by_key(|o| (o.year, o.month, o.day, o.header_ust_time, o.path.clone()));
+    outlines.sort_by_key(|(path, o)| (o.year, o.month, o.day, o.header_ust_time, *path));
 
     // 別ホストのファイルが混ざっていたら黙って連結しない
     let hosts: Vec<&str> = {
         let mut v: Vec<&str> = outlines
             .iter()
-            .map(|o| o.identity.nodename.as_str())
+            .map(|(_, o)| o.identity.nodename.as_str())
             .collect();
         v.sort_unstable();
         v.dedup();
@@ -1343,7 +1346,7 @@ fn ordered_show_paths(
     }
     Ok(outlines
         .into_iter()
-        .map(|o| PathBuf::from(o.path))
+        .map(|(path, _)| path.to_path_buf())
         .collect())
 }
 
@@ -1849,13 +1852,15 @@ fn run_compare(args: CompareArgs) -> anyhow::Result<ExitCode> {
         };
         // グループ代表は入力順の先頭ファイル。比較に採った区間の構成とは
         // 限らないので、その区間に寄与したファイルから識別情報を取る。
-        let identity = segment
+        let mut identity = segment
             .files
             .first()
             .and_then(|index| analysis.files.iter().find(|file| file.index == *index))
             .context("比較対象の起動区間に対応するファイルがありません")?
             .identity
             .clone();
+        // 同じファイル内でも RESTART で CPU 数が変わる。判定に使った区間の値に揃える。
+        identity.cpu_nr = segment.summary.source.cpu_nr;
         entries.push(HostEntry {
             label: spec.name.clone(),
             identity,
@@ -1880,6 +1885,12 @@ fn run_compare(args: CompareArgs) -> anyhow::Result<ExitCode> {
     let Some(window) = multi::common_window(&ranges, COMPARE_STEP_SECS) else {
         bail!("ホスト間に重なる観測期間がありません (同じ時間帯のファイルを指定してください)");
     };
+    // usize に変換する前に、32bit 環境でも同じ上限を検査する。
+    if (window.end_ust - window.start_ust).div_ceil(window.step_secs) > MAX_COMPARE_BUCKETS {
+        bail!(
+            "比較区間が上限の {MAX_COMPARE_BUCKETS} 件を超えます。--from / --to で期間を絞ってください"
+        );
+    }
 
     let mut comparisons = Vec::new();
     let mut skipped_metrics = Vec::new();
@@ -1996,17 +2007,23 @@ fn expand_host_path(path: &Path) -> anyhow::Result<Vec<PathBuf>> {
     if !path.is_dir() {
         return Ok(vec![path.to_path_buf()]);
     }
-    let mut files: Vec<PathBuf> = std::fs::read_dir(path)
-        .with_context(|| format!("{}: ディレクトリを読めません", path.display()))?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| {
-            p.is_file()
-                && p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("sa") && !n.starts_with("sar"))
-        })
-        .collect();
+    let mut files = Vec::new();
+    let context = || format!("{}: ディレクトリを読めません", path.display());
+    for entry in std::fs::read_dir(path).with_context(context)? {
+        let entry = entry.with_context(context)?;
+        let name = entry.file_name();
+        // 接頭辞だけで選ぶ。残りのバイトが UTF-8 でなくても sa ファイルは対象。
+        let bytes = name.as_encoded_bytes();
+        if !bytes.starts_with(b"sa") || bytes.starts_with(b"sar") {
+            continue;
+        }
+        let candidate = entry.path();
+        // ファイル以外と確認できたものだけを除く。リンク切れなどで確認できない
+        // 候補は通常の入力処理に渡し、--lenient でも読み取り失敗を報告する。
+        if !matches!(candidate.metadata(), Ok(meta) if !meta.is_file()) {
+            files.push(candidate);
+        }
+    }
     files.sort();
     if files.is_empty() {
         bail!("{}: sa ファイルが見つかりません", path.display());

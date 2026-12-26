@@ -53,6 +53,14 @@ resarch compare --host app1=app1/sa01 --host app2=app2/sa01
 
 For `summarize` and `compare`, `--from` / `--to` narrow **the aggregation period itself**: samples outside the range enter neither the mean, the p95, nor the delta totals, and the period bounds shrink with them. `detect` reads the same two options differently — they narrow what gets reported, not the material its comparison basis is built from. Native commands interpret `hh:mm[:ss]` in **the same timezone they display**, local by default; 10-digit epoch seconds are also accepted. `compare` JSON contains `comparisons` and `skipped_metrics`, including the hosts missing each skipped metric. IRQ rows carry a `cpu` dimension (`all` or a zero-based CPU number); old files without CPU detail emit only `all`.
 
+### Comparing hosts
+
+After applying the time filter, `compare` selects the boot segment with the most samples on each host. In JSON and NDJSON, `hosts[].identity.cpu_nr` reflects the selected segment, including CPU count changes announced by a RESTART record within the file.
+
+The overlap between the selected segments can span up to 1,000,000 one-minute intervals (about 694 days). Intervals without observations count toward the limit. If you exceed it, check the timestamps, split the input files, or narrow the range with 10-digit epoch seconds in `--from` and `--to`. A time such as `09:00` applies every day.
+
+When `--host` points to a directory, `compare` reads files whose names start with `sa` and excludes those starting with `sar`. An unreadable input, including a broken symbolic link, causes an error. With `--lenient`, the command continues with readable files, reports the failed path on stderr and returns exit code 1.
+
 ### Timestamp timezone
 
 The native subcommands (`show`, `summarize`, `detect`, `compare`, `tui`) display timestamps in **the machine's local timezone**. `--timezone <TZ>` changes the basis and accepts `local` (the default), `utc`, or an IANA name such as `Asia/Tokyo`. `--utc` is an alias for `--timezone utc`; giving both is an error.

@@ -423,6 +423,183 @@ fn comparison_fixture(host: &str, cpu_nr: u32, start: u64, samples: u64) -> Fixt
     spec
 }
 
+fn comparison_rows(out: Output, format: &str) -> Vec<serde_json::Value> {
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let rows: Vec<_> = if format == "ndjson" {
+        // 先頭は比較できなかった指標の一覧。
+        std::str::from_utf8(&out.stdout)
+            .unwrap()
+            .lines()
+            .skip(1)
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    } else {
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        report["comparisons"].as_array().unwrap().clone()
+    };
+    assert!(!rows.is_empty());
+    rows
+}
+
+#[test]
+fn compare_uses_cpu_count_from_the_selected_side_of_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let start = 1_600_000_000;
+    let mut a = comparison_fixture("fixture-a", 3, start, 2);
+    a.records.push(RecordSpec::restart(5, start + 90, 12, 0, 0));
+    a.records
+        .extend(comparison_fixture("fixture-a", 5, start + 120, 4).records);
+    let a = save(dir.path(), "a.sa", &build(a).bytes);
+    let b = comparison_fixture("fixture-b", 3, start, 6);
+    let b = save(dir.path(), "b.sa", &build(b).bytes);
+
+    for format in ["json", "ndjson"] {
+        // 既定では標本数の多い再起動後、終了時刻を絞ると再起動前を使う。
+        for (until, expected) in [(None, 4), (Some("1600000060"), 2)] {
+            let out = Command::new(env!("CARGO_BIN_EXE_resarch"))
+                .args(["compare", "--utc", "--format", format, "--host"])
+                .arg(format!("a={}", a.display()))
+                .arg("--host")
+                .arg(format!("b={}", b.display()))
+                .args(until.into_iter().flat_map(|end| ["--to", end]))
+                .output()
+                .unwrap();
+            for row in comparison_rows(out, format) {
+                assert_eq!(row["hosts"][0]["identity"]["cpu_nr"], expected, "{format}");
+                assert_eq!(row["hosts"][1]["identity"]["cpu_nr"], 2);
+            }
+        }
+    }
+}
+
+#[test]
+fn compare_rejects_an_unrepresentable_number_of_minute_buckets() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut spec = comparison_fixture("fixture-a", 3, 1_600_000_000, 3);
+    // 起動時刻を復元できない最後の標本も、同じ起動区間の期間に含まれる。
+    spec.records[2].ust_time = u64::MAX;
+    let file = save(dir.path(), "extreme.sa", &build(spec).bytes);
+    let out = Command::new(env!("CARGO_BIN_EXE_resarch"))
+        .args(["compare", "--utc", "--host"])
+        .arg(format!("a={}", file.display()))
+        .arg("--host")
+        .arg(format!("b={}", file.display()))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("比較区間"));
+}
+
+/// ヘッダ不正のファイルを飛ばした後も、既存の概要 API の添字は有効な入力を指す。
+#[test]
+fn skipped_headers_keep_original_paths_and_compact_indices() {
+    use re_sar_ch::multi::{FileErrorPolicy, MultiOptions, outline_files, outline_paths};
+
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = build(comparison_fixture("fixture-a", 3, 1_600_000_000, 2)).bytes;
+    let paths = [
+        save(dir.path(), "sa01", &bytes),
+        save(dir.path(), "sa02", b"invalid"),
+        save(dir.path(), "sa03", &bytes),
+    ];
+    let opts = MultiOptions {
+        on_error: FileErrorPolicy::Skip,
+        ..Default::default()
+    };
+    let (files, skipped) = outline_files(&paths, &opts).unwrap();
+    let (inputs, errors) = outline_paths(&paths, &opts).unwrap();
+    assert_eq!(skipped.len(), 1);
+    assert_eq!(skipped, errors);
+    assert_eq!(inputs.len(), 2);
+    for (i, path) in [paths[0].as_path(), paths[2].as_path()]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(inputs[i].0, path);
+        assert_eq!(inputs[i].1, files[i]);
+        assert_eq!(files[i].index, i);
+    }
+}
+
+/// ファイル名の表示用の置換文字が、別の実在ファイルを指しても開き直さない。
+#[cfg(target_os = "linux")]
+#[test]
+fn non_utf8_input_is_preserved_after_header_scan() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join(OsStr::from_bytes(b"sa\xff"));
+    let bytes = build(comparison_fixture("fixture-a", 3, 1_600_000_000, 4)).bytes;
+    std::fs::write(&input, &bytes).unwrap();
+    // このファイルを誤って読むとヘッダの解析で失敗する。
+    let invalid = save(dir.path(), "sa\u{fffd}", b"invalid");
+    let peer = save(dir.path(), "sa02", &bytes);
+    for command in ["show", "summarize"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_resarch"))
+            .args([command, "--format", "json", "--lenient"])
+            .args([&invalid, &input, &peer])
+            .output()
+            .unwrap();
+        // ヘッダ不正の先頭だけが除外され、後続の 2 本はどちらも解析できる。
+        assert!(!out.status.success());
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        if command == "show" {
+            assert_eq!(report.as_array().unwrap().len(), 2);
+        } else {
+            assert_eq!(report["skipped"].as_array().unwrap().len(), 1);
+        }
+    }
+
+    // ディレクトリ指定でも、接頭辞に続くバイトが UTF-8 でない入力を拾う。
+    let host = dir.path().join("host");
+    std::fs::create_dir(&host).unwrap();
+    std::fs::rename(&input, host.join(input.file_name().unwrap())).unwrap();
+    save(&host, "sar01", b"text");
+    let out = Command::new(env!("CARGO_BIN_EXE_resarch"))
+        .args(["compare", "--host"])
+        .arg(format!("a={}", host.display()))
+        .arg("--host")
+        .arg(format!("b={}", peer.display()))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn compare_reports_unreadable_symlinks_in_a_host_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = build(comparison_fixture("fixture-a", 3, 1_600_000_000, 4)).bytes;
+    let peer = save(dir.path(), "sa01", &bytes);
+    std::os::unix::fs::symlink("sa02", dir.path().join("sa02")).unwrap();
+    std::fs::create_dir(dir.path().join("sa03")).unwrap();
+    for lenient in [false, true] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_resarch"));
+        cmd.args(["compare", "--host"])
+            .arg(format!("a={}", dir.path().display()))
+            .arg("--host")
+            .arg(format!("b={}", peer.display()));
+        if lenient {
+            cmd.arg("--lenient");
+        }
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(!out.stdout.is_empty(), lenient);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("sa02") && !err.contains("sa03"), "{err}");
+    }
+}
+
 #[test]
 fn compare_rejects_multiple_host_groups_in_one_directory() {
     for difference in ["nodename", "machine", "sysname"] {
@@ -487,24 +664,7 @@ fn compare_identity_matches_the_selected_boot_segment() {
                 .args(from.into_iter().flat_map(|start| ["--from", start]))
                 .output()
                 .unwrap();
-            assert!(
-                out.status.success(),
-                "{}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-            let comparisons: Vec<serde_json::Value> = if format == "ndjson" {
-                String::from_utf8(out.stdout)
-                    .unwrap()
-                    .lines()
-                    .skip(1)
-                    .map(|line| serde_json::from_str(line).unwrap())
-                    .collect()
-            } else {
-                let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-                report["comparisons"].as_array().unwrap().clone()
-            };
-            assert!(!comparisons.is_empty());
-            for comparison in comparisons {
+            for comparison in comparison_rows(out, format) {
                 let host = comparison["hosts"]
                     .as_array()
                     .unwrap()

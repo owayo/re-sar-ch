@@ -495,6 +495,7 @@ pub fn decide_boundary(
 pub struct FileOutline {
     /// 入力全体での添字 (出力での参照に使う)。
     pub index: usize,
+    /// 表示用。文字に変換できなかった部分があるため、再オープンには使わない。
     pub path: String,
     pub identity: HostIdentity,
     pub format_magic: u16,
@@ -754,8 +755,8 @@ fn signature_of(file: &SaFile, plans: &[ActivityPlan]) -> PlanSignature {
 }
 
 /// 1 ファイルをデコードしてサンプル列にする。
-fn decode_file(outline: &FileOutline, opts: &MultiOptions) -> Result<FileSamples> {
-    let file = SaFile::open_with(&outline.path, opts.open.clone())?;
+fn decode_file(path: &Path, outline: &FileOutline, opts: &MultiOptions) -> Result<FileSamples> {
+    let file = SaFile::open_with(path, opts.open.clone())?;
     let plans = build_plans(&file, &opts.selection)?;
     let signature = signature_of(&file, &plans);
 
@@ -1108,7 +1109,8 @@ impl<'o> GroupMerger<'o> {
 /// 2. ホストごとにまとめ、日付順に並べる (決定的)
 /// 3. 同時処理数の上限ごとに区切って rayon でデコードし、順序どおりにマージする
 pub fn analyze_files(paths: &[PathBuf], opts: &MultiOptions) -> Result<MultiFileAnalysis> {
-    let (outlines, mut skipped) = outline_files(paths, opts)?;
+    let (inputs, mut skipped) = outline_paths(paths, opts)?;
+    let (paths, outlines): (Vec<_>, Vec<_>) = inputs.into_iter().unzip();
 
     // --- ホストごとにまとめる ---
     let mut groups: Vec<(HostIdentity, Vec<usize>)> = Vec::new();
@@ -1126,7 +1128,7 @@ pub fn analyze_files(paths: &[PathBuf], opts: &MultiOptions) -> Result<MultiFile
     let mut incomplete_files = Vec::new();
     for (identity, mut indices) in groups {
         // 日付 → 作成時刻 → パスの順。ファイル名の辞書順に依存しない。
-        indices.sort_by(|a, b| outlines[*a].order_key().cmp(&outlines[*b].order_key()));
+        indices.sort_by_key(|&i| (outlines[i].order_key(), paths[i]));
 
         let identity_checks: Vec<IdentityComparison> = indices
             .iter()
@@ -1140,7 +1142,7 @@ pub fn analyze_files(paths: &[PathBuf], opts: &MultiOptions) -> Result<MultiFile
         for window in indices.chunks(limit) {
             let decoded: Vec<Result<FileSamples>> = window
                 .par_iter()
-                .map(|i| decode_file(&outlines[*i], opts))
+                .map(|&i| decode_file(paths[i], &outlines[i], opts))
                 .collect();
             for (slot, result) in window.iter().zip(decoded) {
                 match result {
@@ -1184,11 +1186,24 @@ pub fn outline_files(
     paths: &[PathBuf],
     opts: &MultiOptions,
 ) -> Result<(Vec<FileOutline>, Vec<SkippedFile>)> {
+    let (inputs, skipped) = outline_paths(paths, opts)?;
+    Ok((inputs.into_iter().map(|(_, o)| o).collect(), skipped))
+}
+
+/// ヘッダを読めた入力の元のパスと、表示用の概要。
+pub type OutlinedPath<'a> = (&'a Path, FileOutline);
+
+/// 再度ファイルを開く呼び出し側には、概要と元のパスを対にして返す。
+/// 読めない入力を飛ばした後も、概要の添字とこの配列の位置が一致する。
+pub fn outline_paths<'a>(
+    paths: &'a [PathBuf],
+    opts: &MultiOptions,
+) -> Result<(Vec<OutlinedPath<'a>>, Vec<SkippedFile>)> {
     let mut outlines = Vec::with_capacity(paths.len());
     let mut skipped = Vec::new();
     for path in paths {
         match outline_one(path, outlines.len(), opts) {
-            Ok(o) => outlines.push(o),
+            Ok(o) => outlines.push((path.as_path(), o)),
             Err(e) => match opts.on_error {
                 FileErrorPolicy::Fail => return Err(e),
                 FileErrorPolicy::Skip => skipped.push(SkippedFile {
@@ -1286,7 +1301,7 @@ pub struct Bucket {
     /// 区間値。観測が無ければ `None` (0 で埋めない)。
     pub value: Option<f64>,
     pub source: BucketSource,
-    /// この区間に重なった観測の長さ (秒)。
+    /// この区間に重なった観測の長さの合計 (秒)。収まらない場合は u64::MAX。
     pub covered_secs: u64,
 }
 
@@ -1379,7 +1394,8 @@ pub fn align_to_window(
             }
             let w = hi - lo;
             weighted.push(v, w);
-            weight += w;
+            // 平均の分母は蓄積器が広い型で保持する。表示用の秒数だけを飽和させる。
+            weight = weight.saturating_add(w);
         }
 
         let bucket = if weight > 0 {
@@ -2320,6 +2336,22 @@ mod tests {
         assert_eq!(w.bucket_count(), 2);
         // 重ならなければ窓は作れない
         assert!(common_window(&[(100, 200), (300, 400)], 100).is_none());
+    }
+
+    #[test]
+    fn overlapping_observations_keep_the_mean_when_coverage_exceeds_u64() {
+        let mut t = gauge_timeline(&[]);
+        let window = ComparisonWindow::new(0, u64::MAX, u64::MAX);
+        // 公開 API は観測が重なる系列も受け取る。合計が上限ちょうどの場合と
+        // 1 秒超えた場合で、時間の表示上限が平均の計算に影響しないことを確かめる。
+        t.push(MetricPoint::observed(0, u64::MAX, 100, 0.0));
+        let b = align_to_window(&t, window, GaugeFill::None);
+        assert_eq!(b[0].covered_secs, u64::MAX);
+        t.push(MetricPoint::observed(0, 1, 100, u64::MAX as f64));
+        let b = align_to_window(&t, window, GaugeFill::None);
+        assert_eq!(b[0].covered_secs, u64::MAX);
+        assert_eq!(b[0].value, Some(1.0));
+        assert_eq!(b[0].source, BucketSource::Observed);
     }
 
     /// 最後の区間の終点を窓の終点に切り詰める前に加算をあふれさせない。

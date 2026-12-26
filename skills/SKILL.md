@@ -279,7 +279,11 @@ Assessments include **rule IDs and observed evidence**. Thresholds, duration,
 required metrics, missing-data behavior, and rule versions remain in the output
 so the reasoning can be reconstructed later.
 
-`compare` uses the **intersection** of the hosts' observation windows.
+`compare` selects the boot segment with the most samples per host after filtering.
+Use the CPU count in each comparison's `hosts[].identity.cpu_nr` for that segment.
+The **intersection** of the selected windows can span up to 1,000,000 one-minute
+intervals. For longer spans, split the input or use 10-digit epoch seconds
+in `--from` and `--to`.
 Never treat a window without observations from one host as zero.
 
 An instantaneous gauge with zero elapsed time can contribute to sample-weighted

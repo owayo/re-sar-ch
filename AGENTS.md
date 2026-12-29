@@ -82,6 +82,8 @@ skill   … AI エージェント向けスキルの埋め込みとインスト�
 - **起動区間の CPU 数は RESTART の通知を反映する。** ファイル先頭の CPU 数を
   再起動後の判定に流用しない。後続ファイルとの同一性検査にも更新後の値を渡す。
   `compare` のホスト情報にも、選んだ区間の `summary.source.cpu_nr` を使う。
+- **末尾の RESTART はホストごとに次の統計まで保持する。** 統計のないファイルや
+  並列デコードの区切りを挟んでも、再起動をまたぐ差分を取らない。
 - **再オープンには元のパスを使う。** `FileOutline.path` は表示用で、UTF-8 に
   変換できない名前を区別できない。ヘッダを先に読む処理では `multi::outline_paths`
   で元のパスと概要を対に保つ。読み飛ばした入力があっても対応を崩さない。
@@ -197,6 +199,7 @@ GPL のソースとその出力はリポジトリの外に置く。
 
 ```bash
 make bench                 # benches/decode.rs (criterion)
+mise exec -- cargo bench --locked --bench decode -- compare  # 比較区間の集計のみ。外部データ不要
 ```
 
 設計上の前提:

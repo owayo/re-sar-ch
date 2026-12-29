@@ -59,6 +59,12 @@ Windows では、チェックアウトから `cargo install --path . --locked --
 
 説明は `make help` の出力そのままです。`make install` はバイナリを入れたあと Claude Code と Codex 向けのスキルも書き出します。`make install SKILL_TARGETS=` でスキルを入れずに済みます。`make uninstall` が消すのはバイナリだけで、スキルは残ります。
 
+## ホスト比較のベンチマーク
+
+`mise exec -- cargo bench --locked --bench decode -- compare` で、10 分間隔の観測を
+1 分区間に集計する時間を測ります。1 日分と 7 日分の系列をメモリ上で作るので、
+この計測には外部の sa ファイルが不要です。
+
 ## 適合テスト
 
 `make conformance` は `make fixtures` で本家のデータを取得してから、`make test` では飛ばす適合テストを回します。`xmllint` が必要です。macOS には標準で入っており、Debian / Ubuntu では `libxml2-utils` パッケージに含まれます。sysstat 本体の `sar` の版を記録するテストは、`sar` が無い環境ではスキップします。CI は Ubuntu 24.04 に sysstat を入れ、比較の基準となる版を固定したうえでジョブのサマリーに記録しています。

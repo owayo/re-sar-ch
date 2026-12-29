@@ -1,4 +1,4 @@
-//! デコード性能のベンチマーク。
+//! デコードとホスト比較のベンチマーク。
 //!
 //! `docs/design.md` の「6.5 計測」に対応する。
 //!
@@ -7,7 +7,8 @@
 //! ```
 //!
 //! 環境変数が未設定のときは、本家 fixture (`make fixtures` で取得) のうち
-//! 最も大きいものを使う。それも無ければ計測をスキップする。
+//! 最も大きいものを使う。それも無ければデコードの計測だけをスキップする。
+//! ホスト比較はメモリ上で作った時系列を使う。
 //!
 //! 最適化を入れるときは**必ずこのベンチの差分を添える**こと。
 //! 「速くなったつもり」を排除するための仕組みである。
@@ -28,9 +29,11 @@ use std::hint::black_box;
 use std::path::PathBuf;
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
+use re_sar_ch::analyze::timeline::{MetricKey, MetricPoint, MetricTimeline, SINGLE_ITEM};
 use re_sar_ch::format::file::ScanControl;
 use re_sar_ch::format::{MmapPolicy, OpenOptions, SaFile};
-use re_sar_ch::model::ActivityId;
+use re_sar_ch::model::{ActivityId, Unit, ValueKind};
+use re_sar_ch::multi::{ComparisonWindow, GaugeFill, align_to_window};
 use re_sar_ch::series::{RecordRange, Selection, WalkItem, walk_items, walk_items_in};
 
 /// 計測対象のファイルを決める。
@@ -202,5 +205,26 @@ fn bench_decode(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_decode);
+/// 10 分おきの観測を 1 分区間に揃える。外部の sa ファイルがなくても計測できる。
+fn bench_compare(c: &mut Criterion) {
+    let mut group = c.benchmark_group("compare");
+    for days in [1, 7] {
+        let mut timeline = MetricTimeline::new(
+            MetricKey::new(ActivityId::MEMORY, SINGLE_ITEM, "kbmemfree"),
+            Unit::Kilobytes,
+            ValueKind::Gauge,
+        );
+        let end = days * 86_400;
+        for start in (0..end).step_by(600) {
+            timeline.push(MetricPoint::observed(start, start + 600, 60_000, 1024.0));
+        }
+        let window = ComparisonWindow::new(0, end, 60);
+        group.bench_function(format!("align_{days}d"), |b| {
+            b.iter(|| align_to_window(black_box(&timeline), window, GaugeFill::None))
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, bench_decode, bench_compare);
 criterion_main!(benches);

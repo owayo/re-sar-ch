@@ -160,6 +160,8 @@ resarch summarize sa01 sa02 sa03 --from 09:00 --to 18:00  # 09:00-18:00 local ti
 resarch compare --host app1=app1/sa01 --host app2=app2/sa01
 ```
 
+When analyzing multiple files, `summarize`, `compare`, `detect`, and `report` start a new boot segment at the first sample after a `RESTART`. This also applies when the previous file ends with the restart or only comments appear before the next sample.
+
 `compare` selects the boot segment with the most samples on each host and compares the overlap in one-minute intervals, up to 1,000,000 intervals. See [Comparing hosts](docs/usage.md#comparing-hosts) for time limits and CPU counts.
 
 The native commands display timestamps in the machine's local timezone, and read `hh:mm[:ss]` in `--from` / `--to` in the same timezone. `--timezone <TZ>` changes it (`local`, `utc`, or an IANA name such as `Asia/Tokyo`). For `summarize` and `compare`, `--from` / `--to` narrow the aggregation period itself.

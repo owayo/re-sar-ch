@@ -244,6 +244,11 @@
 
 ### 修正
 
+- 複数ファイルの集計で、末尾の `RESTART` を次の統計まで引き継ぐようにした。
+  起動時刻の推定差が許容範囲内だと、再起動をまたいで差分を計算していた。
+  `summarize`、`compare`、`detect`、`report` が対象。
+- ライブラリで `ComparisonWindow` の `step_secs` に直接 0 を設定すると、
+  区間数の計算でゼロ除算になっていた。`new` と同じく 1 秒として扱う。
 - `compare` の JSON / NDJSON の `identity.cpu_nr` に、選んだ起動区間の CPU 数を出す。
   同じファイルの途中で RESTART が CPU 数の変更を通知した場合も反映する。
 - 複数ファイルの `show` と集計処理で、UTF-8 に変換できない入力パスを表示用の文字列から

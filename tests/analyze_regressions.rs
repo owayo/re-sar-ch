@@ -4,7 +4,7 @@ use fixtures::{ActivitySpec, FixtureAbi, FixtureSpec, Generation, RecordSpec, bu
 use re_sar_ch::analyze::summary::{SummaryOptions, summarize_file};
 use re_sar_ch::format::file::{SaFile, Tolerance};
 use re_sar_ch::model::ActivityId;
-use re_sar_ch::multi::{MultiOptions, analyze_files};
+use re_sar_ch::multi::{BreakReason, MultiOptions, analyze_files};
 use re_sar_ch::series::snapshot::Selection;
 
 #[test]
@@ -126,6 +126,71 @@ fn restart_cpu_count_updates_the_segment_and_run_queue_verdict() {
         .find(|finding| finding.rule_id == "run-queue-saturation")
         .unwrap();
     assert_eq!(finding.verdict, Verdict::NotObserved);
+}
+
+#[test]
+fn trailing_restart_breaks_the_next_file_even_across_event_only_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, records: Vec<RecordSpec>| {
+        let mut spec = FixtureSpec::skeleton(Generation::G2175Current, FixtureAbi::Le64);
+        spec.activities = vec![ActivitySpec::a_pcsw()];
+        spec.records = records;
+        let path = dir.path().join(name);
+        std::fs::write(&path, build(spec).bytes).unwrap();
+        path
+    };
+    let stats = |sec: u8, uptime| {
+        let mut rec = RecordSpec::stats(vec![1], 1_600_000_000 + u64::from(sec), 12, 0, sec);
+        rec.uptime = uptime;
+        rec
+    };
+    // 起動時刻の推定差は 2 秒で許容範囲内。明示の再起動だけが差分を切る根拠になる。
+    let first = write(
+        "sa01",
+        vec![
+            stats(1, 100),
+            RecordSpec::restart(3, 1_600_000_002, 12, 0, 2),
+        ],
+    );
+    let comment = write(
+        "sa02",
+        vec![RecordSpec::comment("note", 1_600_000_003, 12, 0, 3)],
+    );
+    let next = write("sa03", vec![stats(4, 200), stats(5, 300)]);
+    let last = write("sa04", vec![stats(6, 400)]);
+    let paths = [last, next, comment, first];
+    for jobs in [1, 4] {
+        let opts = MultiOptions {
+            max_concurrent_files: jobs,
+            ..Default::default()
+        };
+        let result = analyze_files(&paths, &opts).unwrap();
+        let segments = &result.hosts[0].segments;
+        assert_eq!(segments.len(), 2);
+        assert_eq!(segments[0].summary.period.samples, 1);
+        assert_eq!(segments[1].summary.period.samples, 3);
+        assert_eq!(segments[1].summary.period.continuous_intervals, 2);
+        let boundaries = &segments[1].boundaries;
+        assert_eq!(boundaries.len(), 2);
+        assert_eq!(
+            boundaries[0].decision.reason,
+            Some(BreakReason::RestartRecord)
+        );
+        assert!(boundaries[1].decision.continuous);
+    }
+
+    // 再起動自体が集計範囲外でも、直後の標本は新しい起動区間の先頭になる。
+    let mut opts = MultiOptions::default();
+    opts.time_filter.start = re_sar_ch::output::time_filter::TimeBound::Epoch(1_600_000_004);
+    let result = analyze_files(&paths, &opts).unwrap();
+    let segments = &result.hosts[0].segments;
+    assert_eq!(segments.len(), 1);
+    assert_eq!(segments[0].index, 1);
+    assert_eq!(segments[0].summary.period.samples, 3);
+    assert_eq!(
+        segments[0].boundaries[0].decision.reason,
+        Some(BreakReason::RestartRecord)
+    );
 }
 
 #[test]

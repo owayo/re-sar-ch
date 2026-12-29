@@ -561,30 +561,20 @@ pub struct MultiOptions {
     ///
     /// # 何を「範囲内」と見るか
     ///
-    /// 範囲の判定は出力層と同じ [`TimeFilter`] に任せる (`sar -s` / `-e` の
-    /// 意味論を二重実装しないため。`docs/format/03-output-format.md`
-    /// 第 IV 部 §1.8〜§1.11)。
+    /// 範囲の判定は独自出力と同じ [`TimeFilter::native_cursor`] に任せる。
     ///
     /// | [`Admit`] | 集計での扱い |
     /// |---|---|
-    /// | `Skip` | 範囲に入る前。集計にも基準にも使わない |
+    /// | `Skip` | 範囲外。集計にも基準にも使わない |
     /// | `Reference` | 範囲に最初に合致したレコード。原則**差分の起点としてだけ使う** (下記) |
     /// | `Emit` | 集計に入れる |
-    /// | `Stop` | `--to` を超えた。**このレコードは入れず**、そのファイルの走査を打ち切る |
+    /// | `Stop` | epoch 指定の `--to` を超えた。そのファイルの集計を打ち切る |
     ///
     /// # 基準レコードだけ `show` と扱いが違う
     ///
-    /// `Reference` を値に数えないのは、その区間 (前サンプル → 当レコード) が
-    /// 範囲の外へはみ出しているからである。**はみ出す区間を持たないなら通常どおり
-    /// 数える** (系列の先頭サンプルと同じ扱い)。持たないのは次の場合。
-    ///
-    /// - 前サンプルも範囲内だった (範囲が観測全体を覆っている / 前のファイルから
-    ///   範囲内のまま続いている)
-    /// - 差分の基準が無い (系列の先頭・再起動直後・引き継げないファイル境界)
-    ///
-    /// 判定材料は前サンプルが範囲内だったかで持つ ([`PrevSample::in_window`])。
-    /// 「範囲に入る前にサンプルを捨てたか」をファイルごとに覚える形は誤りで、
-    /// 前ファイルの末尾が範囲外・次ファイルの先頭が範囲内という並びを取りこぼす。
+    /// 前サンプルからの区間が範囲外を通ったときは、今回のレコードを次の差分の
+    /// 起点にだけ使う。系列の先頭・再起動直後・引き継げないファイル境界では、
+    /// 前サンプルがないので、今回のレコードの瞬時値は集計に含める。
     ///
     /// # 採らなかった形: 値の種類ごとに扱いを分ける
     ///
@@ -601,16 +591,8 @@ pub struct MultiOptions {
     /// 落ちる**ため、「範囲を全体に取った結果」と「絞らない結果」が食い違う。
     /// 期間集計では「絞ったぶんだけ減る」ことを保証する方を採った。
     ///
-    /// # フィルタはファイルごとに引き直す
-    ///
-    /// `sa01`..`sa31` に `--from 09:00 --to 18:00` を与えたときは
-    /// **各日の 09:00〜18:00** を集計する (本家が 1 ファイルずつ走査するのと同じで、
-    /// `show` に複数ファイルを渡した場合とも揃う)。系列全体で 1 度しか
-    /// 引かないと、初日の 18:00 で `Stop` して以降の全日が落ちる。
-    ///
-    /// 日をまたいだ区間が紛れ込む心配は要らない。範囲の外を挟んだサンプル対は
-    /// [`ContinuityOptions::max_gap_cs`] (既定 2 時間) を超えるので、
-    /// そもそも差分を作らない。
+    /// 日内の指定は毎日繰り返す。ファイルをまたぐ場合も、両端とその間が
+    /// すべて窓内のときだけ差分を集計する。
     pub time_filter: TimeFilter,
     pub on_error: FileErrorPolicy,
     /// 同時にデコードするファイル数の上限。
@@ -727,6 +709,8 @@ struct FileSamples {
     signature: Arc<PlanSignature>,
     plans: Vec<ActivityPlan>,
     samples: Vec<SampleRecord>,
+    /// 後続の統計がなく、このファイル内では消費できなかった RESTART。
+    trailing_restart: bool,
     incomplete: Option<IncompleteFile>,
 }
 
@@ -795,6 +779,7 @@ fn decode_file(path: &Path, outline: &FileOutline, opts: &MultiOptions) -> Resul
         signature: Arc::new(signature),
         plans,
         samples,
+        trailing_restart: restart_pending,
     })
 }
 
@@ -843,6 +828,7 @@ struct GroupMerger<'o> {
     segments: Vec<BootSegment>,
     current: Option<OpenSegment>,
     prev: Option<PrevSample>,
+    restart_pending: bool,
     files: Vec<usize>,
     next_segment_index: usize,
 }
@@ -856,6 +842,7 @@ impl<'o> GroupMerger<'o> {
             segments: Vec::new(),
             current: None,
             prev: None,
+            restart_pending: false,
             files: Vec::new(),
             next_segment_index: 0,
         }
@@ -943,12 +930,14 @@ impl<'o> GroupMerger<'o> {
         let mut identity = Arc::clone(&fs.identity);
 
         for sample in &fs.samples {
+            self.restart_pending |= sample.restart_before;
             if let Some(cpu_nr) = sample.restart_cpu_nr {
                 Arc::make_mut(&mut identity).cpu_nr = Some(cpu_nr);
             }
             if !sample.snapshot.valid {
                 continue;
             }
+            let restart = std::mem::take(&mut self.restart_pending);
             let point = BoundaryPoint::of(&sample.snapshot);
 
             // --- 前サンプルとの関係を決める ---
@@ -964,7 +953,7 @@ impl<'o> GroupMerger<'o> {
                 ),
                 Some(prev) => {
                     let cross_file = prev.file_index != fs.index;
-                    if sample.restart_before {
+                    if restart {
                         // RESTART は明示的な再起動。ファイル内でも区間を切る。
                         (
                             Some(BoundaryDecision::broken(
@@ -1090,6 +1079,9 @@ impl<'o> GroupMerger<'o> {
                 signature: Arc::clone(&fs.signature),
             });
         }
+        // 統計のないファイルを挟んでも、次の統計まで再起動の事実を残す。
+        // CPU 数は次ファイルのヘッダと、その中の RESTART から決める。
+        self.restart_pending |= fs.trailing_restart;
     }
 
     fn finish(mut self) -> (Vec<usize>, Vec<BootSegment>) {
@@ -1243,7 +1235,7 @@ fn outline_one(path: &Path, index: usize, opts: &MultiOptions) -> Result<FileOut
 pub struct ComparisonWindow {
     pub start_ust: u64,
     pub end_ust: u64,
-    /// 1 区間の長さ (秒)。
+    /// 1 区間の長さ (秒)。直接 0 を指定した場合も 1 秒として扱う。
     pub step_secs: u64,
 }
 
@@ -1256,13 +1248,18 @@ impl ComparisonWindow {
         }
     }
 
+    /// 公開フィールドを直接指定した場合も、境界・件数・出力に同じ刻み幅を使う。
+    fn normalized(self) -> Self {
+        Self::new(self.start_ust, self.end_ust, self.step_secs)
+    }
+
     /// 区間の数。
     pub fn bucket_count(&self) -> usize {
         if self.end_ust <= self.start_ust {
             return 0;
         }
         let span = self.end_ust - self.start_ust;
-        span.div_ceil(self.step_secs) as usize
+        span.div_ceil(self.normalized().step_secs) as usize
     }
 }
 
@@ -1370,16 +1367,32 @@ pub fn align_to_window(
     window: ComparisonWindow,
     fill: GaugeFill,
 ) -> Vec<Bucket> {
-    let gauge = matches!(timeline.kind, ValueKind::Gauge);
-    let mut buckets = Vec::with_capacity(window.bucket_count());
+    let window = window.normalized();
+    let count = window.bucket_count();
+    if count == 0 {
+        return Vec::new();
+    }
+    let mut buckets = Vec::with_capacity(count);
+    let can_fill = timeline.kind == ValueKind::Gauge && fill != GaugeFill::None;
+    let mut points = timeline.points.as_slice();
+    let ordered = points.is_sorted_by_key(|p| p.start_ust);
 
-    for i in 0..window.bucket_count() {
+    for i in 0..count {
         let b0 = window.start_ust + i as u64 * window.step_secs;
         let b1 = b0.saturating_add(window.step_secs).min(window.end_ust);
         let mut weighted = crate::analyze::mean::WeightedMean::default();
         let mut weight = 0u64;
 
-        for p in &timeline.points {
+        // 区間を左から進めるので、先頭の終了済みの点は以後も重ならない。
+        // 入れ子の観測もあるため、終了時刻の順序は仮定しない。
+        while points.first().is_some_and(|p| p.end_ust <= b0) {
+            points = &points[1..];
+        }
+        for p in points {
+            // 時刻が逆行した系列は打ち切らず、元の加算順序を保つ。
+            if ordered && p.start_ust >= b1 {
+                break;
+            }
             if p.elapsed_cs == 0 || p.reason.is_some() {
                 continue;
             }
@@ -1408,7 +1421,7 @@ pub fn align_to_window(
             }
         } else {
             // 観測が無い。埋めるかどうかは呼び出し側が明示的に選ぶ。
-            let filled = if gauge {
+            let filled = if can_fill {
                 fill_bucket(timeline, b0, b1, fill)
             } else {
                 None
@@ -1488,6 +1501,7 @@ pub fn compare_hosts(
     window: ComparisonWindow,
     fill: GaugeFill,
 ) -> HostComparison {
+    let window = window.normalized();
     let hosts: Vec<HostAlignedSeries> = series
         .iter()
         .map(|(label, identity, t)| HostAlignedSeries {
@@ -1857,6 +1871,7 @@ mod tests {
             .collect();
         FileSamples {
             incomplete: None,
+            trailing_restart: false,
             index,
             identity: Arc::new(ident("testhost")),
             signature: Arc::new(PlanSignature {
@@ -1891,6 +1906,7 @@ mod tests {
         let fields = plan.fields.len();
         FileSamples {
             incomplete: None,
+            trailing_restart: false,
             index,
             identity: Arc::new(ident("testhost")),
             signature: Arc::new(PlanSignature {
@@ -2255,6 +2271,30 @@ mod tests {
         }
     }
 
+    /// 無効なサンプルが再起動通知を先に消費してはいけない。
+    #[test]
+    fn restart_survives_an_invalid_sample() {
+        let opts = opts_with_window(epoch_window(Some(2_020), None));
+        let mut merger = GroupMerger::new(&opts, &[]);
+        let mut file = file_samples(
+            0,
+            ActivityId::SWAP,
+            vec![
+                (2_000, 100_000, 0),
+                (2_010, 101_000, 10),
+                (2_020, 102_000, 20),
+            ],
+            &[1],
+            1,
+        );
+        file.samples[1].snapshot.valid = false;
+        merger.push_file(file);
+        let (_, segments) = merger.finish();
+        assert_eq!(segments.len(), 1);
+        assert_eq!(segments[0].index, 1);
+        assert_eq!(segments[0].summary.period.continuous_intervals, 0);
+    }
+
     /// 判定はホストごと・起動区間ごとに付く。
     #[test]
     fn findings_are_attached_per_segment() {
@@ -2326,6 +2366,56 @@ mod tests {
             });
         }
         t
+    }
+
+    #[test]
+    fn zero_step_literal_matches_the_constructor() {
+        let window = ComparisonWindow {
+            start_ust: 9,
+            end_ust: 12,
+            step_secs: 0,
+        };
+        let expected = ComparisonWindow::new(9, 12, 0);
+        let t = gauge_timeline(&[(9, 10, Some(2.0)), (10, 12, Some(3.0))]);
+        assert_eq!(window.bucket_count(), 3);
+        let buckets = align_to_window(&t, window, GaugeFill::None);
+        assert_eq!(buckets, align_to_window(&t, expected, GaugeFill::None));
+        let comparison = compare_hosts(
+            t.key.clone(),
+            &[("host".to_owned(), ident("host"), &t)],
+            window,
+            GaugeFill::None,
+        );
+        assert_eq!(comparison.window, expected);
+        assert_eq!(comparison.comparable_buckets, 3);
+        for end_ust in [8, 9] {
+            let empty = ComparisonWindow { end_ust, ..window };
+            assert_eq!(empty.bucket_count(), 0);
+            assert!(align_to_window(&t, empty, GaugeFill::None).is_empty());
+        }
+    }
+
+    #[test]
+    fn alignment_handles_overlaps_gaps_and_out_of_order_points() {
+        let mut t = gauge_timeline(&[
+            (0, 2, Some(50.0)),
+            (2, 7, Some(4.0)),
+            (4, 5, Some(8.0)),
+            (7, 10, None),
+            (11, 15, Some(3.0)),
+        ]);
+        let window = ComparisonWindow::new(2, 13, 3);
+        let buckets = align_to_window(&t, window, GaugeFill::None);
+        assert_eq!(buckets.len(), 4);
+        assert_eq!(buckets[0].value, Some(5.0));
+        assert_eq!(buckets[0].covered_secs, 4);
+        assert_eq!(buckets[1].value, Some(4.0));
+        assert_eq!(buckets[1].covered_secs, 2);
+        assert_eq!(buckets[2].source, BucketSource::NoObservation);
+        assert_eq!(buckets[3].value, Some(3.0));
+        assert_eq!(buckets[3].covered_secs, 2);
+        t.points.reverse();
+        assert_eq!(align_to_window(&t, window, GaugeFill::None), buckets);
     }
 
     #[test]

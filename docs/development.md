@@ -59,6 +59,10 @@ Run `make` with no arguments to list every target. Besides the standard ones:
 
 `make install` writes the skill for Claude Code and Codex after installing the binary; `make install SKILL_TARGETS=` skips it. `make uninstall` removes only the binary and leaves the skills in place.
 
+## Host comparison benchmark
+
+Run `mise exec -- cargo bench --locked --bench decode -- compare` to measure how long it takes to align observations taken every ten minutes to one-minute buckets. The benchmark generates one day and seven days of observations in memory, so it needs no external sa files.
+
 ## Conformance tests
 
 `make conformance` downloads the upstream data with `make fixtures` and then runs the suites that `make test` skips. It needs `xmllint`, which macOS ships and Debian / Ubuntu provide in `libxml2-utils`. The test that records the version of sysstat's own `sar` skips itself when `sar` is not installed; CI installs sysstat on Ubuntu 24.04 so that the baseline it compares against stays fixed and is recorded in the job summary.
